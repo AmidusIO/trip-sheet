@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Trip Sheet Filler</title>
+<link rel="manifest" href="manifest.json"><link rel="icon" href="icon-192.png"><meta name="theme-color" content="#1665c0">
+<meta name="claude:search" content="Fill out a driver trip sheet on a phone: type tractor and trip numbers to fill the bubbles, tap checkboxes, enter details and expenses, and save the filled form as an image.">
+<style>
+:root{--bg:#f4f5f7;--card:#fff;--ink:#17202a;--mut:#5d6773;--line:#d5d9df;--acc:#1665c0}
+@media(prefers-color-scheme:dark){:root{--bg:#121417;--card:#1c1f24;--ink:#eef0f3;--mut:#a2abb6;--line:#343a42;--acc:#5aa2f0}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,sans-serif}
+main{max-width:640px;margin:auto;padding:14px}h1{font-size:1.35rem;margin:0 0 10px}h2{font-size:1rem;margin:0 0 8px}
+section{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:12px}
+button,.btn{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:8px;padding:10px 12px;min-height:44px;cursor:pointer}
+.pri{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:600}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}input[type=text],input[type=date]{font:inherit;width:100%;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);min-height:44px}
+label.f{display:block;margin-bottom:8px;font-size:.9rem;color:var(--mut)}canvas,#out{width:100%;display:block;border-radius:6px}
+.mut{color:var(--mut);font-size:.9rem;margin:6px 0}[hidden]{display:none!important}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:0 8px}.chk{display:flex;gap:8px;align-items:center;min-height:40px}.chk input{width:22px;height:22px}input[inputmode]{font:inherit;width:100%;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);min-height:44px}</style></head><body><main>
+<h1>Trip Sheet Filler</h1>
+<section><h2>Blank form</h2><label class="btn pri" style="display:inline-block">Choose blank form<input id="file" type="file" accept="image/*" hidden></label><p class="mut" id="status">Pick it once. All four black corner squares must be visible.</p></section>
+<div id="form"></div>
+<section><div class="row"><button class="pri" id="make" disabled>Make image</button><button id="clear">New trip</button></div></section>
+<section id="result" hidden><h2>Finished form</h2><div class="row"><button class="pri" id="save">Save image</button><button id="share" hidden>Share</button></div>
+<p class="mut" id="msg"></p><img id="out" alt="Filled form"></section>
+</main><script>
+const $=i=>document.getElementById(i);
+let img=null,pts=null,map=null,dl=null,blob=null,db=null,V={};
+try{V=JSON.parse(localStorage.getItem('trip')||'{}')}catch{}
+const keep=()=>{try{localStorage.setItem('trip',JSON.stringify(V))}catch{}};
+const today=()=>{const d=new Date();return new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10)};
+/* positions measured on a 1080x1335 copy of the form */
+const REF=[[110.5,69],[968.5,69],[968.5,1211.5],[110.5,1211.5]];
+const CHECKS=[['Company Driver',261,194.5],['Owner Operator',485,194.5],['Inspection',708,194.5],['Single Driver',219,223.5],['Team Driver',422,223.5],['Trainer',621,223.5],['Citation',762,223.5]];
+const NUM={tractor:{label:'Tractor number',chars:'A1234567890',x:[357,384.5,412,439.5,467,494.5],y:[366,391,416,441,466.5,492,517,542,567.5,593,618]},
+trip:{label:'Trip number',chars:'1234567890',x:[609,635.5,662,688.5,715,742,768.5],y:[366,391,416,441,466,491,516,541,565.5,590]}};
+/* key,label,x,y,maxWidth,type */
+const TEXT=[['name','Driver name',208,665,305],['code','Driver code',204,701,305],['name2','Driver 2 name',221,737,290],['code2','Driver 2 code',216,773,295],['origin','Origin city/state',188,828,325],
+['date','Date',595,665,360,'date'],['trailer','Trailer #',620,701,335],['deliv','Delivery date',656,737,298,'date'],['cust','Customer name',678,773,280],['dest','Destination city/state',630,828,325],['pages','No. of pages',885,149,85]];
+const EXP=[['Tolls',916,1],['Cash equipment wash',935,1],['Lumpers',954,0],['Meals',973,0],['Weight tickets',992.5,1],['Lodging',1011.5,1],['Cash fuel',1031,1],['Cash repairs',1051,1]];
+const MISC=[['1 - ATM fees',916],['2 - Equipment',935],['3 - FedEx/UPS/Mail',954],['4 - Phone cards/Cell',973],['5 - Market fees',992.5],['6 - Pallets',1011.5]];
+function el(t,p,props){const e=Object.assign(document.createElement(t),props||{});p&&p.append(e);return e}
+function sec(title){const s=el('section',$('form'));el('h2',s,{textContent:title});return s}
+function field(p,key,label,type,mode,max){const l=el('label',p,{className:'f',textContent:label}),i=el('input',l);i.type=type||'text';if(mode)i.inputMode=mode;if(max)i.maxLength=max;i.value=V[key]||'';
+i.oninput=()=>{if(max){i.value=i.value.toUpperCase().replace(key==='tractor'?/[^A0-9]/g:/[^0-9]/g,'')}V[key]=i.value;keep();stale()};return i}
+function build(){$('form').textContent='';if(!V.date)V.date=today();
+let s=sec('Numbers');field(s,'tractor','Tractor number (up to 6; digits or A)','text','text',6);field(s,'trip','Trip number (up to 7 digits)','text','numeric',7);
+s=sec('Check all that apply');const g=el('div',s,{className:'two'});CHECKS.forEach(([n])=>{const l=el('label',g,{className:'chk'}),c=el('input',l,{type:'checkbox',checked:!!V['c_'+n]});l.append(n);c.onchange=()=>{V['c_'+n]=c.checked;keep();stale()}});
+s=sec('Trip details');TEXT.forEach(t=>field(s,t[0],t[1],t[5]));
+s=sec('Out of pocket expenses');EXP.forEach(([n,,po])=>{const g=el('div',s,{className:'two'});field(g,'e_'+n,n+' $','text','decimal');if(po)field(g,'po_'+n,'PO')});
+s=sec('Misc expenses');const m=el('div',s,{className:'two'});MISC.forEach(([n])=>field(m,'m_'+n,n+' $','text','decimal'));el('p',s,{className:'mut',textContent:'The misc total is added up for you.'})}
+const stale=()=>{$('result').hidden=true};
+/* perspective map from the reference squares to the squares found in the image */
+function homography(a,b){const M=[];a.forEach(([x,y],i)=>{const[u,v]=b[i];M.push([x,y,1,0,0,0,-u*x,-u*y,u],[0,0,0,x,y,1,-v*x,-v*y,v])});
+for(let c=0;c<8;c++){let p=c;for(let r=c+1;r<8;r++)if(Math.abs(M[r][c])>Math.abs(M[p][c]))p=r;[M[c],M[p]]=[M[p],M[c]];for(let r=0;r<8;r++)if(r!==c){const k=M[r][c]/M[c][c];for(let j=c;j<9;j++)M[r][j]-=k*M[c][j]}}
+const h=M.map((r,i)=>r[8]/r[i]);return(x,y)=>{const w=h[6]*x+h[7]*y+1;return[(h[0]*x+h[1]*y+h[2])/w,(h[3]*x+h[4]*y+h[5])/w]}}
+function findSquares(c){const W=c.width,H=c.height,d=c.getContext('2d').getImageData(0,0,W,H).data,dark=new Uint8Array(W*H),found=[];
+for(let i=0;i<W*H;i++)dark[i]=d[i*4]+d[i*4+1]+d[i*4+2]<270?1:0;
+for(let i=0;i<W*H;i++){if(!dark[i])continue;const st=[i];dark[i]=0;let n=0,sx=0,sy=0,x0=W,x1=0,y0=H,y1=0;
+while(st.length){const p=st.pop(),x=p%W,y=p/W|0;n++;sx+=x;sy+=y;x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y);
+for(const q of[x>0?p-1:-1,x<W-1?p+1:-1,p-W,p+W])if(q>=0&&q<W*H&&dark[q]){dark[q]=0;st.push(q)}}
+const w=x1-x0+1,h=y1-y0+1;if(w>W*.012&&w<W*.06&&w/h>.7&&w/h<1.4&&n/(w*h)>.8)found.push([sx/n+.5,sy/n+.5])}
+if(found.length<4)return null;const pick=f=>found.reduce((a,b)=>f(b)<f(a)?b:a);
+const q=[pick(p=>p[0]+p[1]),pick(p=>p[1]-p[0]),pick(p=>-p[0]-p[1]),pick(p=>p[0]-p[1])];
+const wide=q[1][0]-q[0][0],tall=q[3][1]-q[0][1];return new Set(q).size===4&&wide>W*.5&&tall/wide>1.1&&tall/wide<1.6?q:null}
+function useCanvas(c){const q=findSquares(c);if(!q){$('status').textContent='Could not find the four corner squares. Try a straighter, brighter copy that shows the whole page.';return false}
+img=c;map=homography(REF,q);$('status').textContent='Form ready ✓';$('make').disabled=false;stale();return true}
+function loadURL(u,cb){const i=new Image();i.onload=()=>{const k=Math.min(1,2400/Math.max(i.naturalWidth,i.naturalHeight)),c=document.createElement('canvas');c.width=i.naturalWidth*k;c.height=i.naturalHeight*k;const g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);g.drawImage(i,0,0,c.width,c.height);cb(c)};i.onerror=()=>$('status').textContent='That file could not be opened. Try a JPG or PNG.';i.src=u}
+function render(){const c=document.createElement('canvas');c.width=img.width;c.height=img.height;const g=c.getContext('2d');g.drawImage(img,0,0);g.fillStyle=g.strokeStyle='#000';
+/* draw in form coordinates, using the local slope of the map at each point */
+const at=(x,y,fn)=>{const p=map(x,y),a=map(x+1,y),b=map(x,y+1);g.save();g.setTransform(a[0]-p[0],a[1]-p[1],b[0]-p[0],b[1]-p[1],p[0],p[1]);fn();g.restore()};
+const write=(t,x,y,max,size=17,align='left')=>{if(t)at(x,y,()=>{g.font=size+'px Arial,sans-serif';g.textBaseline='middle';g.textAlign=align;g.fillText(t,0,0,max)})};
+for(const[k,f]of Object.entries(NUM))[...(V[k]||'')].slice(0,f.x.length).forEach((ch,i)=>{const r=f.chars.indexOf(ch);if(r<0)return;write(ch,f.x[i],332,22,22,'center');at(f.x[i],f.y[r],()=>{g.beginPath();g.arc(0,0,9.5,0,7);g.fill()})});
+for(const[n,x,y]of CHECKS)if(V['c_'+n])at(x,y,()=>{g.lineWidth=2.5;g.beginPath();g.moveTo(-5,-5);g.lineTo(5,5);g.moveTo(5,-5);g.lineTo(-5,5);g.stroke()});
+for(const[k,,x,y,max,type]of TEXT){let t=V[k];if(t&&type==='date'){const[a,b,d]=t.split('-');t=b+'/'+d+'/'+a}write(t,x,y,max)}
+const money=v=>{const n=parseFloat(String(v||'').replace(/[^0-9.]/g,''));return isFinite(n)?n.toFixed(2):''};
+for(const[n,y,po]of EXP){write(money(V['e_'+n]),302,y,140,15);if(po)write(V['po_'+n],488,y,128,15)}
+let sum=0,any=false;for(const[n,y]of MISC){const m=money(V['m_'+n]);if(m){sum+=+m;any=true}write(m,815,y,140,15)}if(any)write(sum.toFixed(2),815,1031,140,15);
+return c}
+$('file').onchange=e=>{const f=e.target.files[0];if(!f)return;const u=URL.createObjectURL(f);loadURL(u,c=>{URL.revokeObjectURL(u);if(useCanvas(c)){try{db.transaction('s','readwrite').objectStore('s').put(c.toDataURL('image/png'),'trip')}catch{}}});e.target.value=''};
+$('make').onclick=()=>{const c=render();$('out').src=c.toDataURL('image/png');c.toBlob(b=>blob=b,'image/png');$('result').hidden=false;$('msg').textContent='You can also press and hold the picture to save or share it.';$('share').hidden=!navigator.canShare;$('result').scrollIntoView({behavior:'smooth'})};
+const fname=()=>'trip-'+(V.trip||V.date||today())+'.png';
+$('save').onclick=()=>{if(!blob)return;const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=fname();a.click();setTimeout(()=>URL.revokeObjectURL(a.href),10000);$('msg').textContent='Saved to your Downloads.'};
+$('share').onclick=async()=>{const f=new File([blob],fname(),{type:'image/png'});try{if(navigator.canShare({files:[f]}))await navigator.share({files:[f]})}catch{}};
+/* New trip keeps what rarely changes */
+$('clear').onclick=()=>{const k={};['tractor','name','code','name2','code2'].forEach(x=>k[x]=V[x]);CHECKS.slice(0,2).concat(CHECKS.slice(3,6)).forEach(([n])=>k['c_'+n]=V['c_'+n]);V=k;keep();build();stale()};
+build();
+if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js');
+navigator.storage?.persist?.();
+try{const q=indexedDB.open('formfill',1);q.onupgradeneeded=()=>q.result.createObjectStore('s');q.onsuccess=()=>{db=q.result;const r=db.transaction('s').objectStore('s').get('trip');r.onsuccess=()=>{if(r.result&&!img)loadURL(r.result,useCanvas)}}}catch{}
+</script></body></html>
